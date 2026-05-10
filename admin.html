@@ -44,6 +44,18 @@
     .vis-status{font-size:.72rem;font-weight:700;margin-top:2px}
     .vis-status.on{color:var(--primary)}.vis-status.off{color:var(--danger)}
 
+    .result-mode-nav{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px;}
+    .result-mode-nav .tab-btn{flex:1;min-width:140px;}
+
+    /* ══ CLASS CARDS (Students tab) ══ */
+    .class-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px;margin-bottom:20px}
+    .class-card{background:var(--surface);border:2px solid var(--border);border-radius:var(--r);padding:20px 16px;text-align:center;cursor:pointer;transition:all .18s;box-shadow:var(--shadow-sm)}
+    .class-card:hover{border-color:var(--primary);box-shadow:var(--shadow-md);transform:translateY(-2px)}
+    .class-card__name{font-size:1rem;font-weight:700;color:var(--primary);margin-bottom:4px}
+    .class-card__count{font-size:.78rem;color:var(--text-muted)}
+    .class-back{display:inline-flex;align-items:center;gap:6px;margin-bottom:16px;color:var(--primary);font-weight:600;font-size:.88rem;cursor:pointer;background:none;border:none;padding:0}
+    .class-back:hover{text-decoration:underline}
+
     /* ══ ADMIN MOBILE ══ */
     .admin-mobile-nav{display:none;position:fixed;bottom:0;left:0;right:0;background:var(--primary);border-top:1px solid rgba(255,255,255,.15);padding:6px 0;z-index:200;box-shadow:0 -2px 10px rgba(0,0,0,.2)}
     .admin-mobile-nav a{flex:1;display:flex;flex-direction:column;align-items:center;font-size:.65rem;color:rgba(255,255,255,.7);text-decoration:none;padding:5px 0;cursor:pointer;border:none;background:none;font-family:var(--font-b)}
@@ -57,7 +69,7 @@
       .two-col{grid-template-columns:1fr}
       .three-col{grid-template-columns:1fr 1fr}
       .admin-topbar{border-radius:var(--r-sm);padding:14px 16px}
-      .tab-nav{display:none}
+      .admin-tab-nav{display:none}
       .s-actions{flex-wrap:wrap}
       .modal{margin:8px}
       .modal-lg{max-width:100%}
@@ -126,16 +138,29 @@
 
     <!-- ══ STUDENTS ══ -->
     <div class="tab-panel active" id="tab-students">
-      <div class="page-title"><h1><svg class="icon-svg" aria-hidden="true"><use href="#ic-users"/></svg> Students</h1><p>Add and manage student records</p></div>
-      <div style="display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap;">
-        <input class="form-control" id="searchStudents" placeholder="Search name or ID..." style="max-width:280px;" oninput="renderStudentList()"/>
-        <select class="form-control" id="filterClass" style="max-width:170px;" onchange="renderStudentList()">
-          <option value="">All Classes</option>
-        </select>
-        <button class="btn btn-primary" onclick="openAddStudent()"><svg class="icon-svg" aria-hidden="true"><use href="#ic-plus"/></svg> Add Student</button>
+      <div class="page-title"><h1><svg class="icon-svg" aria-hidden="true"><use href="#ic-users"/></svg> Students</h1><p>Select a class to manage its students</p></div>
+
+      <!-- Class grid view (default) -->
+      <div id="classGridView">
+        <div class="class-grid" id="classGrid">
+          <div style="padding:30px;text-align:center;color:var(--text-muted);">Loading...</div>
+        </div>
       </div>
-      <div class="card" id="studentList">
-        <div style="padding:40px;text-align:center;color:var(--text-muted);">Loading...</div>
+
+      <!-- Per-class student list view (shown after clicking a class card) -->
+      <div id="classStudentView" style="display:none;">
+        <button class="class-back" onclick="backToClassGrid()">
+          <svg class="icon-svg" aria-hidden="true"><use href="#ic-chevron-down" style="transform:rotate(90deg)"/></svg>
+          ← All Classes
+        </button>
+        <div style="display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap;align-items:center;">
+          <h2 id="classStudentTitle" style="margin:0;font-size:1.1rem;color:var(--primary);flex:1;"></h2>
+          <input class="form-control" id="searchStudents" placeholder="Search name or ID..." style="max-width:240px;" oninput="renderStudentList()"/>
+          <button class="btn btn-primary" onclick="openAddStudent()"><svg class="icon-svg" aria-hidden="true"><use href="#ic-plus"/></svg> Add Student</button>
+        </div>
+        <div class="card" id="studentList">
+          <div style="padding:40px;text-align:center;color:var(--text-muted);">Loading...</div>
+        </div>
       </div>
     </div>
 
@@ -202,7 +227,7 @@
       </div>
 
       <!-- Mode tabs -->
-      <div class="tab-nav" style="margin-bottom:18px;">
+      <div class="result-mode-nav" style="margin-bottom:18px;">
         <button class="tab-btn active" id="rmode-student" onclick="switchResultMode('student')">
           <svg class="icon-svg" aria-hidden="true"><use href="#ic-user"/></svg> By Student
         </button>
@@ -521,7 +546,7 @@ async function init() {
   document.getElementById('bulkSession').value   = getCurrentSession();
 
   // Populate class selects
-  ['filterClass','resultClass','schemeClass','sClass','subjectClass','bulkClass'].forEach(id => {
+  ['resultClass','schemeClass','sClass','subjectClass','bulkClass'].forEach(id => {
     const el = document.getElementById(id);
     if (!el) return;
     CLASSES.forEach(c => { const o = document.createElement('option'); o.value=c; o.textContent=c; el.appendChild(o); });
@@ -545,22 +570,54 @@ function switchTab(tab) {
 }
 
 // ══ STUDENTS ══
+let _activeClass = ''; // currently viewed class in students tab
+
 async function loadAllStudents() {
   const snap = await db.collection('students').get();
   allStudents = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  renderClassGrid();
+}
+
+function renderClassGrid() {
+  const grid = document.getElementById('classGrid');
+  if (!grid) return;
+  // Count students per class
+  const counts = {};
+  CLASSES.forEach(c => { counts[c] = 0; });
+  allStudents.forEach(s => { if (counts[s.currentClass] !== undefined) counts[s.currentClass]++; });
+
+  grid.innerHTML = CLASSES.map(cls => `
+    <div class="class-card" onclick="openClassStudents('${cls}')">
+      <div class="class-card__name">${cls}</div>
+      <div class="class-card__count">${counts[cls]} student${counts[cls] !== 1 ? 's' : ''}</div>
+    </div>
+  `).join('');
+}
+
+function openClassStudents(cls) {
+  _activeClass = cls;
+  document.getElementById('classGridView').style.display    = 'none';
+  document.getElementById('classStudentView').style.display = 'block';
+  document.getElementById('classStudentTitle').textContent  = cls;
+  document.getElementById('searchStudents').value = '';
   renderStudentList();
+}
+
+function backToClassGrid() {
+  _activeClass = '';
+  document.getElementById('classGridView').style.display    = 'block';
+  document.getElementById('classStudentView').style.display = 'none';
 }
 
 function renderStudentList() {
   const search = (document.getElementById('searchStudents')?.value||'').toLowerCase();
-  const cls    = document.getElementById('filterClass')?.value||'';
   const list   = allStudents.filter(s =>
-    (!search || s.fullName?.toLowerCase().includes(search) || s.id?.toLowerCase().includes(search)) &&
-    (!cls || s.currentClass === cls)
+    s.currentClass === _activeClass &&
+    (!search || s.fullName?.toLowerCase().includes(search) || s.id?.toLowerCase().includes(search))
   );
   const container = document.getElementById('studentList');
   if (!list.length) {
-    container.innerHTML = '<div style="padding:40px;text-align:center;color:var(--text-muted);">No students found.</div>';
+    container.innerHTML = '<div style="padding:40px;text-align:center;color:var(--text-muted);">No students found in this class.</div>';
     return;
   }
   container.innerHTML = list.map(s => `
@@ -568,7 +625,7 @@ function renderStudentList() {
       <div class="s-avatar">${(s.fullName||'?')[0].toUpperCase()}</div>
       <div class="s-info">
         <div class="name">${s.fullName} <span style="font-size:.75rem;color:var(--text-muted);">${s.gender||''}</span></div>
-        <div class="meta">ID: ${s.id} · Class: ${s.currentClass} · Age: ${s.age} · Reg: ${s.yearRegistered} · PIN: ${s.pin}</div>
+        <div class="meta">ID: ${s.id} · Age: ${s.age} · Reg: ${s.yearRegistered} · PIN: ${s.pin}</div>
       </div>
       <div class="s-actions">
         <button class="btn btn-outline btn-sm" onclick="openEditStudent('${s.id}')"><svg class="icon-svg" aria-hidden="true"><use href="#ic-edit"/></svg> Edit</button>
@@ -625,6 +682,7 @@ async function saveStudent() {
       showToast(`${name} updated.`);
       closeModal('studentModal');
       await loadAllStudents();
+      if (_activeClass) openClassStudents(_activeClass);
     } catch(e) { showToast('Error saving.','error'); console.error(e); }
     return;
   }
@@ -662,6 +720,7 @@ async function saveStudent() {
     showToast(`${name} added! ID: ${newId} · PIN: ${pin}`);
     closeModal('studentModal');
     await loadAllStudents();
+    if (_activeClass) openClassStudents(_activeClass);
   } catch(e) { showToast('Error saving student.','error'); console.error(e); }
 }
 
@@ -670,6 +729,7 @@ async function deleteStudent(id, name) {
   await db.collection('students').doc(id).delete();
   showToast(`${name} deleted.`);
   await loadAllStudents();
+  if (_activeClass) openClassStudents(_activeClass);
 }
 
 // ══ RESULTS — Student List ══
